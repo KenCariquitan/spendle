@@ -10,16 +10,20 @@ class SignInPage extends StatefulWidget {
 class _SignInPageState extends State<SignInPage> {
   final emailC = TextEditingController();
   final passC = TextEditingController();
+  final confirmPassC = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool loading = false;
   String? error;
   bool _isPasswordVisible = false;
+  bool _isConfirmPasswordVisible = false;
   bool _rememberMe = false;
+  bool _isSignUpMode = false; // Toggle between login and signup
 
   @override
   void dispose() {
     emailC.dispose();
     passC.dispose();
+    confirmPassC.dispose();
     super.dispose();
   }
 
@@ -52,20 +56,51 @@ class _SignInPageState extends State<SignInPage> {
 
   Future<void> _signUp() async {
     if (!_validateForm()) return;
+    
+    // Validate password confirmation
+    if (passC.text != confirmPassC.text) {
+      setState(() => error = 'Passwords do not match');
+      return;
+    }
+    
     setState(() {
       loading = true;
       error = null;
     });
     try {
-      await Supabase.instance.client.auth.signUp(
+      final response = await Supabase.instance.client.auth.signUp(
         email: emailC.text.trim(),
         password: passC.text,
       );
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Check your email to confirm account.')),
-      );
+      
+      // Check if user was created or if email already exists
+      if (response.user == null) {
+        throw Exception('Sign up failed. Please try again.');
+      }
+      
+      // Check if email confirmation is required
+      if (response.user!.identities == null || response.user!.identities!.isEmpty) {
+        // This typically means the email is already registered
+        throw Exception('An account with this email already exists. Please sign in instead.');
+      }
+      
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Account created! Check your email to confirm.'),
+            duration: Duration(seconds: 5),
+          ),
+        );
+        // Switch back to login mode after successful signup
+        setState(() {
+          _isSignUpMode = false;
+          confirmPassC.clear();
+        });
+      }
+    } on AuthException catch (e) {
+      setState(() => error = e.message);
     } catch (e) {
-      setState(() => error = e.toString());
+      setState(() => error = e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -233,43 +268,82 @@ class _SignInPageState extends State<SignInPage> {
                                   return null;
                                 },
                               ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  Checkbox(
-                                    value: _rememberMe,
-                                    onChanged: loading
-                                        ? null
-                                        : (v) => setState(
-                                            () => _rememberMe = v ?? false),
-                                    side: const BorderSide(
-                                      color: Color(0xFF4B5563),
-                                    ),
-                                    checkColor: Colors.black,
-                                    activeColor:
-                                        scheme.primary.withOpacity(0.9),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  const Text(
-                                    'Remember me',
-                                    style: TextStyle(
-                                      color: Color(0xFF9CA3AF),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  TextButton(
-                                    onPressed: loading ? null : () {},
-                                    child: const Text(
-                                      'Forgot password?',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Color(0xFF9CA3FF),
+                              // Confirm password field (only in signup mode)
+                              if (_isSignUpMode) ...[
+                                const SizedBox(height: 16),
+                                TextFormField(
+                                  controller: confirmPassC,
+                                  enabled: !loading,
+                                  obscureText: !_isConfirmPasswordVisible,
+                                  style: const TextStyle(color: Colors.white),
+                                  decoration: _inputDecoration(
+                                    label: 'Confirm Password',
+                                    hint: 'Re-enter your password',
+                                    icon: Icons.lock_outline,
+                                  ).copyWith(
+                                    suffixIcon: IconButton(
+                                      icon: Icon(
+                                        _isConfirmPasswordVisible
+                                            ? Icons.visibility_off
+                                            : Icons.visibility,
+                                        color: Colors.white70,
+                                      ),
+                                      onPressed: () => setState(
+                                        () => _isConfirmPasswordVisible =
+                                            !_isConfirmPasswordVisible,
                                       ),
                                     ),
                                   ),
-                                ],
-                              ),
+                                  validator: (value) {
+                                    if (value == null || value.isEmpty) {
+                                      return 'Please confirm your password';
+                                    }
+                                    if (value != passC.text) {
+                                      return 'Passwords do not match';
+                                    }
+                                    return null;
+                                  },
+                                ),
+                              ],
+                              const SizedBox(height: 12),
+                              // Remember me / Forgot password (only in login mode)
+                              if (!_isSignUpMode)
+                                Row(
+                                  children: [
+                                    Checkbox(
+                                      value: _rememberMe,
+                                      onChanged: loading
+                                          ? null
+                                          : (v) => setState(
+                                              () => _rememberMe = v ?? false),
+                                      side: const BorderSide(
+                                        color: Color(0xFF4B5563),
+                                      ),
+                                      checkColor: Colors.black,
+                                      activeColor:
+                                          scheme.primary.withOpacity(0.9),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    const Text(
+                                      'Remember me',
+                                      style: TextStyle(
+                                        color: Color(0xFF9CA3AF),
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                    const Spacer(),
+                                    TextButton(
+                                      onPressed: loading ? null : () {},
+                                      child: const Text(
+                                        'Forgot password?',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFF9CA3FF),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               if (error != null) ...[
                                 const SizedBox(height: 4),
                                 Text(
@@ -286,7 +360,9 @@ class _SignInPageState extends State<SignInPage> {
                                 width: double.infinity,
                                 height: 52,
                                 child: ElevatedButton(
-                                  onPressed: loading ? null : _signIn,
+                                  onPressed: loading 
+                                      ? null 
+                                      : (_isSignUpMode ? _signUp : _signIn),
                                   style: ElevatedButton.styleFrom(
                                     padding: EdgeInsets.zero,
                                     shape: RoundedRectangleBorder(
@@ -321,9 +397,9 @@ class _SignInPageState extends State<SignInPage> {
                                                 ),
                                               ),
                                             )
-                                          : const Text(
-                                              'Login',
-                                              style: TextStyle(
+                                          : Text(
+                                              _isSignUpMode ? 'Create Account' : 'Login',
+                                              style: const TextStyle(
                                                 color: Colors.white,
                                                 fontSize: 16,
                                                 fontWeight: FontWeight.w600,
@@ -337,24 +413,34 @@ class _SignInPageState extends State<SignInPage> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  const Text(
-                                    "Don't have an account? ",
-                                    style: TextStyle(
+                                  Text(
+                                    _isSignUpMode 
+                                        ? "Already have an account? "
+                                        : "Don't have an account? ",
+                                    style: const TextStyle(
                                       color: Color(0xFF9CA3AF),
                                       fontSize: 13,
                                     ),
                                   ),
                                   InkWell(
-                                    onTap: loading ? null : _signUp,
+                                    onTap: loading 
+                                        ? null 
+                                        : () {
+                                            setState(() {
+                                              _isSignUpMode = !_isSignUpMode;
+                                              error = null;
+                                              confirmPassC.clear();
+                                            });
+                                          },
                                     borderRadius: BorderRadius.circular(4),
-                                    child: const Padding(
-                                      padding: EdgeInsets.symmetric(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
                                         horizontal: 4,
                                         vertical: 2,
                                       ),
                                       child: Text(
-                                        'Signup',
-                                        style: TextStyle(
+                                        _isSignUpMode ? 'Login' : 'Signup',
+                                        style: const TextStyle(
                                           color: Color(0xFFBF5CFF),
                                           fontSize: 13,
                                           fontWeight: FontWeight.w600,
